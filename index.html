@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>FG Scanner Pro - Quality & Traceability</title>
+    <script src="https://unpkg.com/html5-qrcode"></script>
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: #0f172a; color: white; margin: 0; padding: 16px; }
+        .container { max-width: 520px; margin: auto; }
+        h1 { text-align: center; color: #38bdf8; font-size: 24px; }
+        
+        .card { background: #1e293b; padding: 20px; border-radius: 16px; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1); margin-bottom: 20px; }
+        
+        input, button { 
+            width: 100%; padding: 14px; margin-top: 10px; border-radius: 10px; border: none; font-size: 16px; box-sizing: border-box;
+        }
+        
+        input { background: #334155; color: white; border: 1px solid #475569; }
+        button { background: #38bdf8; color: #0f172a; font-weight: bold; cursor: pointer; transition: 0.2s; }
+        button:active { transform: scale(0.98); }
+        .btn-secondary { background: #e5e7eb; color: #1f2937; margin-top: 15px; }
+        
+        #reader { width: 100%; border-radius: 12px; overflow: hidden; margin-top: 10px; background: #000; }
+        
+        #result { margin-top: 15px; padding: 16px; border-radius: 14px; text-align: center; display: none; }
+        .green { background: #065f46; border: 2px solid #10b981; display: block !important; }
+        .red { background: #7f1d1d; border: 2px solid #ef4444; display: block !important; }
+        
+        .history-section { margin-top: 30px; }
+        table { width: 100%; border-collapse: collapse; font-size: 14px; }
+        th, td { padding: 12px 8px; border-bottom: 1px solid #334155; text-align: left; }
+        th { color: #94a3b8; text-transform: uppercase; font-size: 12px; }
+        
+        .file-input-wrapper { position: relative; margin-top: 10px; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>FG Quality & Traceability</h1>
+    
+    <div class="card">
+        <input id="manual" placeholder="Input kode manual (Contoh: EAJ)">
+        <button onclick="processCode(document.getElementById('manual').value)">Submit Kode</button>
+        
+        <hr style="border: 0; border-top: 1px solid #334155; margin: 20px 0;">
+        
+        <button onclick="startCamera()">Buka Kamera Scan</button>
+        <div id="reader"></div>
+        
+        <div class="file-input-wrapper">
+            <label style="display: block; margin-bottom: 5px; font-size: 14px; color: #94a3b8;">Scan dari Galeri/File:</label>
+            <input type="file" accept="image/*" onchange="scanFile(event)">
+        </div>
+    </div>
+
+    <div id="result"></div>
+
+    <div class="history-section">
+        <h3>Riwayat Pemindaian</h3>
+        <table>
+            <thead>
+                <tr>
+                    <th>Waktu</th>
+                    <th>Barcode</th>
+                    <th>Status</th>
+                </tr>
+            </thead>
+            <tbody id="history"></tbody>
+        </table>
+        <button class="btn-secondary" onclick="downloadCSV()">Download Report (CSV)</button>
+        <button class="btn-secondary" style="background: #ef4444; color: white;" onclick="clearHistory()">Hapus Riwayat</button>
+    </div>
+</div>
+
+<script>
+const yearStart = 2022;
+const letters = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+const monthLetters = "ABCDEFGHJKLM";
+
+function decode(code) {
+    if (!code) return null;
+    // Bersihkan spasi dan ambil 3 karakter pertama
+    let cleanCode = code.trim().toUpperCase().substring(0, 3);
+    let y = letters.indexOf(cleanCode[0]);
+    let m = monthLetters.indexOf(cleanCode[1]);
+    let areaCode = cleanCode[2];
+    
+    let area = areaCode === 'J' ? 'NCR' : areaCode === 'X' ? 'PM10' : 'Unknown Area';
+    
+    if (y < 0 || m < 0) return null;
+    
+    return { 
+        date: new Date(yearStart + y, m, 1), 
+        year: yearStart + y, 
+        month: m + 1, 
+        area: area, 
+        raw: cleanCode 
+    };
+}
+
+function diff(date) {
+    let now = new Date();
+    let diffTime = now - date;
+    let days = Math.floor(diffTime / (1000 * 60 * 60 * 24));
+    
+    if (days < 30) return days + " hari";
+    let months = Math.floor(days / 30);
+    let remDays = days % 30;
+    return months + " bulan " + remDays + " hari";
+}
+
+function processCode(code) {
+    const data = decode(code);
+    const resultDiv = document.getElementById('result');
+    
+    if (!data) {
+        alert("Format kode tidak valid! Pastikan 3 karakter pertama benar.");
+        return;
+    }
+
+    let ageDays = Math.floor((new Date() - data.date) / (1000 * 60 * 60 * 24));
+    let isExpired = ageDays > 365;
+    let status = isExpired ? "EXPIRED / HOLD" : "OK - DAPAT DIKIRIM";
+    
+    resultDiv.className = isExpired ? "red" : "green";
+    resultDiv.innerHTML = `
+        <h2 style="margin:0">${status}</h2>
+        <p style="margin:10px 0 0 0">
+            <strong>Kode:</strong> ${data.raw} | <strong>Area:</strong> ${data.area}<br>
+            <strong>Produksi:</strong> Bulan ${data.month}, ${data.year}<br>
+            <strong>Umur Produk:</strong> ${diff(data.date)}
+        </p>
+    `;
+    
+    saveHistory(data.raw, status);
+}
+
+function saveHistory(code, status) {
+    let h = JSON.parse(localStorage.getItem("hist") || "[]");
+    h.unshift({ time: new Date().toLocaleString('id-ID'), code, status });
+    // Batasi riwayat maksimal 50 data agar tidak lambat
+    if (h.length > 50) h.pop();
+    localStorage.setItem("hist", JSON.stringify(h));
+    render();
+}
+
+function render() {
+    let h = JSON.parse(localStorage.getItem("hist") || "[]");
+    let tb = document.getElementById("history");
+    tb.innerHTML = h.map(r => `
+        <tr>
+            <td>${r.time}</td>
+            <td><strong>${r.code}</strong></td>
+            <td style="color:${r.status.includes('OK') ? '#10b981' : '#ef4444'}">${r.status}</td>
+        </tr>
+    `).join("");
+}
+
+function clearHistory() {
+    if(confirm("Hapus semua riwayat?")) {
+        localStorage.removeItem("hist");
+        render();
+    }
+}
+
+// Integrasi Scanner
+let scanner;
+
+async function startCamera() {
+    if (scanner) {
+        await scanner.clear();
+    }
+    
+    scanner = new Html5Qrcode("reader");
+    
+    const config = { 
+        fps: 15, 
+        qrbox: { width: 300, height: 150 }, // Bentuk persegi panjang untuk Barcode
+        aspectRatio: 1.0
+    };
+
+    scanner.start(
+        { facingMode: "environment" }, 
+        config, 
+        (decodedText) => {
+            processCode(decodedText);
+            scanner.stop();
+        },
+        (errorMessage) => { /* abaikan error pencarian frame */ }
+    ).catch(err => {
+        alert("Kamera gagal diakses. Pastikan izin kamera diberikan.");
+    });
+}
+
+function scanFile(e) {
+    const file = e.target.files[0];
+    if (!file) return;
+
+    const temporaryScanner = new Html5Qrcode("reader");
+    temporaryScanner.scanFile(file, true)
+        .then(decodedText => {
+            processCode(decodedText);
+        })
+        .catch(err => {
+            alert("Barcode tidak terbaca. Pastikan foto jelas, terang, dan fokus pada barcode.");
+        });
+}
+
+function downloadCSV() {
+    let h = JSON.parse(localStorage.getItem("hist") || "[]");
+    if (h.length === 0) return alert("Riwayat kosong.");
+    
+    let csv = "Waktu,Barcode,Status\n" + h.map(r => `"${r.time}","${r.code}","${r.status}"`).join("\n");
+    let blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    let url = URL.createObjectURL(blob);
+    let a = document.createElement("a");
+    a.href = url;
+    a.download = `Report_FG_${new Date().getTime()}.csv`;
+    a.click();
+}
+
+// Jalankan render saat pertama buka
+render();
+</script>
+
+</body>
+</html>
